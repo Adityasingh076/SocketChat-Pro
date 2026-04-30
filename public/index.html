@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SocketChat</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@400;600;700&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+
+  <div id="login-screen">
+    <div class="login-box">
+      <div class="login-logo">Socket<span>Chat</span></div>
+      <div class="login-sub">real-time · sqlite · node.js</div>
+      <div class="login-label">Your name</div>
+      <input class="login-input" id="name-input" type="text" placeholder="e.g. Alex K." maxlength="20">
+      <div class="login-label" style="margin-bottom:8px">Join room</div>
+      <div class="login-rooms">
+        <div class="room-pill selected" data-room="general"># general</div>
+        <div class="room-pill" data-room="engineering"># engineering</div>
+        <div class="room-pill" data-room="design"># design</div>
+        <div class="room-pill" data-room="devops"># devops</div>
+      </div>
+      <button class="login-btn" onclick="joinChat()">Join Chat</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <div class="topbar">
+      <div class="logo"><span class="logo-dot"></span>Socket<span>Chat</span></div>
+      <div class="db-badge">● SQLite</div>
+      <div class="topbar-right">
+        <div class="status-pill"><span class="pulse"></span><span id="conn-status">connected</span></div>
+        <div class="avatar-sm" id="user-avatar">AK</div>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <div class="sidebar-section">
+        <div class="sidebar-label">Channels</div>
+        <div class="room-item active" data-room="general" onclick="switchRoom('general')"># <span
+            style="margin-left:6px">general</span></div>
+        <div class="room-item" data-room="engineering" onclick="switchRoom('engineering')"># <span
+            style="margin-left:6px">engineering</span></div>
+        <div class="room-item" data-room="design" onclick="switchRoom('design')"># <span
+            style="margin-left:6px">design</span></div>
+        <div class="room-item" data-room="devops" onclick="switchRoom('devops')"># <span
+            style="margin-left:6px">devops</span></div>
+      </div>
+      <div class="sidebar-section">
+        <div class="sidebar-label">DB Stats</div>
+        <div
+          style="font-size:11px;font-family:'DM Mono',monospace;color:var(--muted2);display:flex;flex-direction:column;gap:7px;padding:0 8px">
+          <div>msgs stored: <span id="db-msgs" style="color:#4ade80">—</span></div>
+          <div>total users: <span id="db-users" style="color:#60a5fa">—</span></div>
+          <div>online now: <span id="db-online" style="color:#fbbf24">—</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="main">
+      <div class="chat-header">
+        <div>
+          <div class="chat-title" id="room-title"># general</div>
+          <div class="chat-sub" id="room-sub">Loading messages from SQLite...</div>
+        </div>
+      </div>
+      <div class="messages" id="msgList"></div>
+      <div class="input-area">
+        <div class="input-row">
+          <div class="input-wrapper">
+            <textarea class="input-field" id="msgInput" placeholder="Message #general..." rows="1"></textarea>
+          </div>
+          <button class="send-btn" onclick="sendMsg()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#052e16" stroke-width="2.5">
+              <path d="m22 2-7 20-4-9-9-4z" />
+              <path d="M22 2 11 13" />
+            </svg>
+          </button>
+        </div>
+        <div class="input-hint">Enter to send · Shift+Enter new line · messages saved to chat.db</div>
+      </div>
+    </div>
+
+    <div class="rightpanel">
+      <div class="panel-label" style="margin-bottom:16px">Live Stats</div>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-val" style="color:#4ade80" id="stat-online">0</div>
+          <div class="stat-lbl">online</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val" style="color:#60a5fa" id="stat-msgs">0</div>
+          <div class="stat-lbl">msgs total</div>
+        </div>
+      </div>
+      <div class="panel-label">Online Members</div>
+      <div id="user-list">
+        <div style="font-size:12px;color:var(--muted2);font-family:'DM Mono',monospace;padding:8px 0">Waiting for
+          users...</div>
+      </div>
+      <div style="margin-top:20px">
+        <div class="panel-label">Typing</div>
+        <div class="typing-indicator" id="typing-area" style="display:none">
+          <div class="typing-dots">
+            <div class="typing-dot"></div>
+            <div class="typing-dot"></div>
+            <div class="typing-dot"></div>
+          </div>
+          <span class="typing-text" id="typing-text"></span>
+        </div>
+        <div id="typing-empty" style="font-size:11px;color:var(--muted2);font-family:'DM Mono',monospace">no one typing
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+    let currentRoom = 'general';
+    let myName = '';
+    let typingTimer = null;
+
+    const avatarColors = {
+      A: '#4ade80', B: '#60a5fa', C: '#a78bfa', D: '#f87171',
+      E: '#fbbf24', F: '#34d399', G: '#f472b6', H: '#38bdf8',
+      default: '#8892a4'
+    };
+    function getColor(init) {
+      return avatarColors[init?.[0]?.toUpperCase()] || avatarColors.default;
+    }
+    function getBg(init) {
+      return getColor(init) + '22';
+    }
+
+    // ── Login ──────────────────────────────────────────────────────────────────
+    document.querySelectorAll('.room-pill').forEach(p => {
+      p.addEventListener('click', () => {
+        document.querySelectorAll('.room-pill').forEach(x => x.classList.remove('selected'));
+        p.classList.add('selected');
+        currentRoom = p.dataset.room;
+      });
+    });
+
+    document.getElementById('name-input').addEventListener('keydown', e => {
+      if (e.key === 'Enter') joinChat();
+    });
+
+    function joinChat() {
+      const val = document.getElementById('name-input').value.trim();
+      if (!val) { document.getElementById('name-input').focus(); return; }
+      myName = val;
+      document.getElementById('user-avatar').textContent = val.slice(0, 2).toUpperCase();
+      document.getElementById('login-screen').style.display = 'none';
+      document.getElementById('app').classList.add('visible');
+      socket.emit('user:join', { username: myName, room: currentRoom });
+      loadStats();
+    }
+
+    // ── Socket events ──────────────────────────────────────────────────────────
+    socket.on('connect', () => {
+      document.getElementById('conn-status').textContent = 'connected';
+    });
+    socket.on('disconnect', () => {
+      document.getElementById('conn-status').textContent = 'disconnected';
+    });
+
+    socket.on('message:history', (msgs) => {
+      const list = document.getElementById('msgList');
+      list.innerHTML = '';
+      if (msgs.length === 0) {
+        list.innerHTML = '<div class="system-msg">No messages yet — say hello!</div>';
+        return;
+      }
+      addSystemMsg('— history from SQLite —');
+      msgs.forEach(m => appendMsg(m, m.username === myName ? 'self' : 'other'));
+      list.scrollTop = list.scrollHeight;
+      document.getElementById('room-sub').textContent = `${msgs.length} messages loaded from database`;
+    });
+
+    socket.on('message:new', (msg) => {
+      appendMsg(msg, msg.username === myName ? 'self' : 'other');
+      document.getElementById('msgList').scrollTop = document.getElementById('msgList').scrollHeight;
+      loadStats();
+    });
+
+    socket.on('system:message', ({ text }) => {
+      addSystemMsg(text);
+    });
+
+    socket.on('room:users', ({ users, count }) => {
+      document.getElementById('stat-online').textContent = count;
+      document.getElementById('db-online').textContent = count;
+      renderUserList(users);
+    });
+
+    socket.on('typing:update', ({ users }) => {
+      const others = users.filter(u => u !== myName);
+      const area = document.getElementById('typing-area');
+      const empty = document.getElementById('typing-empty');
+      if (others.length > 0) {
+        document.getElementById('typing-text').textContent =
+          others.length === 1 ? `${others[0]} is typing...` : `${others.join(', ')} are typing...`;
+        area.style.display = 'flex';
+        empty.style.display = 'none';
+      } else {
+        area.style.display = 'none';
+        empty.style.display = 'block';
+      }
+    });
+
+    // ── Sending
+    const input = document.getElementById('msgInput');
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); return; }
+      socket.emit('typing:start', { room: currentRoom });
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(() => socket.emit('typing:stop', { room: currentRoom }), 2000);
+    });
+    input.addEventListener('input', () => {
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    });
+
+    function sendMsg() {
+      const val = input.value.trim();
+      if (!val) return;
+      socket.emit('message:send', { text: val, room: currentRoom });
+      socket.emit('typing:stop', { room: currentRoom });
+      clearTimeout(typingTimer);
+      input.value = '';
+      input.style.height = 'auto';
+    }
+
+    // ── Room switching ─────────────────────────────────────────────────────────
+    function switchRoom(room) {
+      if (room === currentRoom) return;
+      currentRoom = room;
+      document.querySelectorAll('.room-item').forEach(r => {
+        r.classList.toggle('active', r.dataset.room === room);
+      });
+      document.getElementById('room-title').textContent = `# ${room}`;
+      document.getElementById('room-sub').textContent = 'Loading messages from SQLite...';
+      document.getElementById('msgList').innerHTML = '';
+      socket.emit('room:join', { room });
+      input.placeholder = `Message #${room}...`;
+    }
+
+    // ── DOM helpers
+    function appendMsg({ username, avatar, text, created_at }, type) {
+      const list = document.getElementById('msgList');
+      const time = created_at
+        ? new Date(created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : 'now';
+      const init = avatar || (username?.slice(0, 2).toUpperCase() || '??');
+      const color = getColor(init);
+      const bg = getBg(init);
+      const el = document.createElement('div');
+      el.className = `msg ${type}`;
+      el.innerHTML = `
+    <div class="msg-avatar" style="background:${bg};color:${color}">${init}</div>
+    <div class="msg-body">
+      <div class="msg-meta">
+        <span class="msg-name" style="color:${color}">${esc(username)}</span>
+        <span>${time}</span>
+      </div>
+      <div class="msg-bubble ${type}">${esc(text)}</div>
+    </div>`;
+      list.appendChild(el);
+    }
+
+    function addSystemMsg(text) {
+      const list = document.getElementById('msgList');
+      const el = document.createElement('div');
+      el.className = 'system-msg';
+      el.textContent = text;
+      list.appendChild(el);
+    }
+
+    function renderUserList(users) {
+      const ul = document.getElementById('user-list');
+      if (!users.length) { ul.innerHTML = '<div style="font-size:12px;color:var(--muted2);font-family:\'DM Mono\',monospace;padding:8px 0">No one online</div>'; return; }
+      ul.innerHTML = users.map(u => {
+        const init = u.avatar || u.username?.slice(0, 2).toUpperCase();
+        const color = getColor(init);
+        const bg = getBg(init);
+        return `<div class="user-item">
+      <div class="msg-avatar" style="background:${bg};color:${color};width:30px;height:30px;border-radius:8px;font-size:11px">${init}</div>
+      <div style="flex:1;min-width:0"><div class="user-display">${esc(u.username)}</div><div class="user-role">online</div></div>
+      <div class="user-online-dot" style="background:#4ade80"></div>
+    </div>`;
+      }).join('');
+    }
+
+    async function loadStats() {
+      try {
+        const res = await fetch('/api/stats');
+        const data = await res.json();
+        document.getElementById('stat-msgs').textContent = data.totalMessages;
+        document.getElementById('db-msgs').textContent = data.totalMessages;
+        document.getElementById('db-users').textContent = data.totalUsers;
+      } catch (e) { }
+    }
+
+    function esc(str) {
+      return String(str || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+    }
+  </script>
+</body>
+
+</html>
